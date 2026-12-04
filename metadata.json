@@ -1,0 +1,6 @@
+{
+  "name": "Academic Assessment & Question Paper Engine",
+  "description": "AI-Based Question Paper Generation System with LangChain RAG, deterministic validation, Clerk & Google RBAC, and Cloud SQL PostgreSQL.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
