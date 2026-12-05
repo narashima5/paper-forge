@@ -11,11 +11,12 @@ export const users = pgTable('users', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
-// 2. Departments table
+// 2. Departments / School Classes table (Supports both College Departments and School Classes/Grades)
 export const departments = pgTable('departments', {
   id: serial('id').primaryKey(),
-  departmentName: text('department_name').notNull(),
-  departmentCode: text('department_code').notNull().unique(),
+  departmentName: text('department_name').notNull(), // e.g., 'Computer Science & Engineering' or 'Class 10 (Secondary)'
+  departmentCode: text('department_code').notNull().unique(), // e.g., 'CSE' or 'CLASS-10'
+  institutionType: text('institution_type').notNull().default('COLLEGE'), // 'COLLEGE' | 'SCHOOL'
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -25,8 +26,9 @@ export const subjects = pgTable('subjects', {
   subjectName: text('subject_name').notNull(),
   subjectCode: text('subject_code').notNull().unique(),
   departmentId: integer('department_id').references(() => departments.id).notNull(),
-  semester: text('semester').notNull(),
-  syllabusUnits: jsonb('syllabus_units').notNull(), // Array of { unitNumber: number, title: string, topics: string[] }
+  institutionType: text('institution_type').notNull().default('COLLEGE'), // 'COLLEGE' | 'SCHOOL'
+  semester: text('semester').notNull().default(''), // For College: 'Semester III'; For School: 'Class 10 / Standard X'
+  syllabusUnits: jsonb('syllabus_units').notNull().default([]), // Optional, empty by default for simplified subject-level setup
   createdAt: timestamp('created_at').defaultNow(),
 });
 

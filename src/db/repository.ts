@@ -64,6 +64,73 @@ export async function ensureInitialInstitutionalSeed() {
   try {
     const existingDepts = await db.select().from(departments);
     if (existingDepts.length > 0) {
+      // Also ensure at least one School Class & Subject exist so both School and College work out-of-the-box
+      const hasSchoolClass = existingDepts.some((d) => d.institutionType === 'SCHOOL');
+      if (!hasSchoolClass) {
+        const [class10] = await db
+          .insert(departments)
+          .values({
+            departmentName: 'Class 10 (High School)',
+            departmentCode: 'CLASS-10',
+            institutionType: 'SCHOOL',
+          })
+          .returning();
+
+        const [sciSubj] = await db
+          .insert(subjects)
+          .values({
+            subjectName: 'General Science (Physics, Chemistry & Biology)',
+            subjectCode: 'SCI-10',
+            departmentId: class10.id,
+            institutionType: 'SCHOOL',
+            semester: 'Class 10',
+            syllabusUnits: [],
+          })
+          .returning();
+
+        const [sciRes] = await db
+          .insert(academicResources)
+          .values({
+            subjectId: sciSubj.id,
+            title: 'Class 10 Science Complete Study Guide & Textbook Notes',
+            fileName: 'Class10_Science_Complete_Notes.pdf',
+            fileType: 'PDF',
+            filePath: '/storage/uploads/Class10_Science_Complete_Notes.pdf',
+            fileSize: 284000,
+            resourceType: 'Textbook',
+            academicYear: '2026-2027',
+            unitNumber: 1,
+            topicTags: 'Chemical Reactions, Acids Bases & Salts, Light Reflection & Refraction, Life Processes, Electricity',
+            ocrEnabled: false,
+            processingStatus: 'INDEXED',
+            chunkCount: 2,
+            uploadedBy: 'admin@institution.edu',
+          })
+          .returning();
+
+        await db.insert(resourceChunks).values([
+          {
+            resourceId: sciRes.id,
+            subjectId: sciSubj.id,
+            chunkIndex: 0,
+            unitNumber: 1,
+            topicMetadata: 'Chemical Reactions, Acids, Bases, Metals & Non-Metals',
+            sourceLocation: 'Class10_Science_Complete_Notes.pdf · Segment 1',
+            content:
+              'Chemical Reactions and Equations: A chemical equation is balanced so that the number of atoms of each element remains conserved on both reactant and product sides (Law of Conservation of Mass). Types of reactions include Combination, Decomposition (thermal, electrolytic, photolytic), Displacement, Double Displacement (precipitation), and Oxidation-Reduction (Redox). Acids produce H+ (H3O+) ions in aqueous solution and turn blue litmus red; Bases produce OH- ions and turn red litmus blue. Neutralization reaction: Acid + Base -> Salt + Water. pH scale measures hydrogen ion concentration from 0 to 14.',
+          },
+          {
+            resourceId: sciRes.id,
+            subjectId: sciSubj.id,
+            chunkIndex: 1,
+            unitNumber: 1,
+            topicMetadata: 'Light Reflection, Refraction, Ohm Law, Life Processes',
+            sourceLocation: 'Class10_Science_Complete_Notes.pdf · Segment 2',
+            content:
+              'Light and Electricity: Mirror formula is 1/v + 1/u = 1/f and lens formula is 1/v - 1/u = 1/f. Snell law of refraction states that the ratio of sine of angle of incidence to sine of angle of refraction is constant (n = sin i / sin r). Ohm Law states that potential difference V across a metallic conductor is directly proportional to current I at constant temperature (V = I * R). Resistors in series: Rs = R1 + R2 + R3; in parallel: 1/Rp = 1/R1 + 1/R2 + 1/R3. Life processes include autotrophic photosynthesis (6CO2 + 12H2O -> C6H12O6 + 6O2 + 6H2O), aerobic/anaerobic respiration, human double circulation, and nephron filtration.',
+          },
+        ]);
+      }
       return;
     }
 

@@ -6,7 +6,7 @@ import {
   ResourceChunk,
   ServiceConfig,
   InstitutionalRole,
-  SyllabusUnit,
+  InstitutionType,
 } from '../types.ts';
 import {
   Upload,
@@ -21,6 +21,8 @@ import {
   Shield,
   BookOpen,
   X,
+  GraduationCap,
+  School,
 } from 'lucide-react';
 
 interface ResourceSetupHubProps {
@@ -32,13 +34,17 @@ interface ResourceSetupHubProps {
   serviceConfig: ServiceConfig;
   onUploadResource: (payload: any) => Promise<void>;
   onDeleteResource: (id: number) => Promise<void>;
-  onCreateDepartment: (name: string, code: string) => Promise<void>;
+  onCreateDepartment: (
+    name: string,
+    code: string,
+    institutionType: InstitutionType
+  ) => Promise<void>;
   onCreateSubject: (payload: {
     subjectName: string;
     subjectCode: string;
     departmentId: number;
     semester: string;
-    syllabusUnits: SyllabusUnit[];
+    institutionType: InstitutionType;
   }) => Promise<void>;
   onSaveServiceConfig: (payload: Partial<ServiceConfig>) => Promise<void>;
   onRoleChange: (role: InstitutionalRole) => Promise<void>;
@@ -59,16 +65,13 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
   onRoleChange,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'documents' | 'subjects' | 'credentials'>('documents');
+  const [institutionMode, setInstitutionMode] = useState<'ALL' | 'SCHOOL' | 'COLLEGE'>('ALL');
   const [filterSubjectId, setFilterSubjectId] = useState<string>('ALL');
 
-  // Document Upload Form State
+  // Simplified Subject-Based Document Upload Form State
   const [selectedSubjectId, setSelectedSubjectId] = useState<number>(subjects[0]?.id || 1);
   const [docTitle, setDocTitle] = useState('');
   const [resourceType, setResourceType] = useState('Notes');
-  const [academicYear, setAcademicYear] = useState('2026-2027');
-  const [unitNumber, setUnitNumber] = useState<number>(1);
-  const [topicTags, setTopicTags] = useState('');
-  const [ocrEnabled, setOcrEnabled] = useState(false);
   const [selectedFileName, setSelectedFileName] = useState('');
   const [selectedFileType, setSelectedFileType] = useState('PDF');
   const [selectedFileSize, setSelectedFileSize] = useState(0);
@@ -80,18 +83,14 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
   // Chunk Inspector Modal State
   const [inspectedResource, setInspectedResource] = useState<AcademicResource | null>(null);
 
-  // Subject & Department Manager State
+  // School & College Subject / Class / Department Setup State
+  const [setupInstType, setSetupInstType] = useState<InstitutionType>('SCHOOL');
   const [newDeptName, setNewDeptName] = useState('');
   const [newDeptCode, setNewDeptCode] = useState('');
   const [newSubjName, setNewSubjName] = useState('');
   const [newSubjCode, setNewSubjCode] = useState('');
   const [newSubjDeptId, setNewSubjDeptId] = useState<number>(departments[0]?.id || 1);
-  const [newSubjSemester, setNewSubjSemester] = useState('Semester V');
-  const [unit1Text, setUnit1Text] = useState('Unit I — Foundations & Architecture: Core principles, models');
-  const [unit2Text, setUnit2Text] = useState('Unit II — Design & Representations: Structural representations');
-  const [unit3Text, setUnit3Text] = useState('Unit III — Algorithms & Processing: Core algorithms, traversal');
-  const [unit4Text, setUnit4Text] = useState('Unit IV — Optimization & Indexing: Storage, hashing, sorting');
-  const [unit5Text, setUnit5Text] = useState('Unit V — Advanced Paradigms & Case Studies: Applications');
+  const [newSubjSemester, setNewSubjSemester] = useState('Semester I');
   const [subjMessage, setSubjMessage] = useState<string | null>(null);
 
   // Credentials & Service Config State
@@ -102,6 +101,19 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
   const [configSavedNotice, setConfigSavedNotice] = useState<string | null>(null);
 
   const canManageResources = activeRole === 'SUPER_ADMIN' || activeRole === 'ADMIN';
+
+  // Filter subjects by School vs College mode
+  const visibleSubjects = subjects.filter((s) => {
+    if (institutionMode === 'ALL') return true;
+    const dept = departments.find((d) => d.id === s.departmentId);
+    const type = s.institutionType || dept?.institutionType || 'COLLEGE';
+    return type === institutionMode;
+  });
+
+  // Filter departments/classes matching the active setup tab toggle (SCHOOL vs COLLEGE)
+  const matchingSetupDepts = departments.filter(
+    (d) => (d.institutionType || 'COLLEGE') === setupInstType
+  );
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -118,7 +130,6 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
       setDocTitle(file.name.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' '));
     }
 
-    // Read file content for text extraction & base64 archiving to local disk storage
     const reader = new FileReader();
     reader.onload = () => {
       const resultStr = reader.result as string;
@@ -129,7 +140,6 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
 
     try {
       const rawText = await file.text();
-      // Filter printable ASCII/Unicode runs for binary formats (PDF/DOCX/PPTX) if user didn't paste custom text
       const printableRuns = rawText
         .replace(/[^\x20-\x7E\n]/g, ' ')
         .replace(/\s+/g, ' ')
@@ -141,7 +151,7 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
         setExtractedTextContent(printableRuns.slice(0, 6000));
       }
     } catch {
-      // Users can also paste or refine text directly in the extraction preview box
+      // Optional manual text input
     }
   };
 
@@ -155,8 +165,13 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
       return;
     }
 
-    if (!docTitle.trim()) {
-      setUploadStatusMsg({ type: 'error', text: 'Please provide a Resource Title.' });
+    const targetSubjectId = selectedSubjectId || visibleSubjects[0]?.id || subjects[0]?.id;
+    const finalTitle =
+      docTitle.trim() ||
+      (selectedFileName ? selectedFileName.replace(/\.[^/.]+$/, '') : '');
+
+    if (!finalTitle) {
+      setUploadStatusMsg({ type: 'error', text: 'Please select a file or enter a Document Title.' });
       return;
     }
 
@@ -164,33 +179,29 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
     setUploadStatusMsg(null);
     try {
       const finalFileName =
-        selectedFileName || `${docTitle.trim().replace(/\s+/g, '_')}.${selectedFileType.toLowerCase()}`;
+        selectedFileName || `${finalTitle.replace(/\s+/g, '_')}.${selectedFileType.toLowerCase()}`;
       await onUploadResource({
-        subjectId: selectedSubjectId || subjects[0]?.id,
-        title: docTitle.trim(),
+        subjectId: targetSubjectId,
+        title: finalTitle,
         fileName: finalFileName,
         fileType: selectedFileType,
         fileSize: selectedFileSize || extractedTextContent.length || 12400,
         resourceType,
-        academicYear,
-        unitNumber,
-        topicTags: topicTags || `Unit ${unitNumber} Syllabus Content`,
-        ocrEnabled,
+        academicYear: '2026-2027',
+        topicTags: finalTitle,
+        ocrEnabled: false,
         extractedText:
           extractedTextContent.trim() ||
-          `Unit ${unitNumber} Academic Resource: ${docTitle}. Key Syllabus Topics: ${
-            topicTags || 'Core theoretical derivations, definitions, and problem-solving cases'
-          }.`,
+          `Subject Resource Document: ${finalTitle} (${resourceType}). Uploaded for subject ID ${targetSubjectId}.`,
         base64Content: base64FileData,
       });
 
       setDocTitle('');
       setSelectedFileName('');
       setExtractedTextContent('');
-      setTopicTags('');
       setUploadStatusMsg({
         type: 'success',
-        text: `Successfully uploaded "${finalFileName}" to local storage (/storage/uploads/) and indexed chunks into Cloud SQL PostgreSQL.`,
+        text: `Uploaded "${finalFileName}" for subject and indexed its chunks into PostgreSQL.`,
       });
     } catch (err: any) {
       setUploadStatusMsg({
@@ -204,48 +215,52 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
 
   const handleCreateDeptSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newDeptName.trim() || !newDeptCode.trim()) return;
-    await onCreateDepartment(newDeptName, newDeptCode);
+    if (!newDeptName.trim()) return;
+    const autoCode =
+      newDeptCode.trim() ||
+      newDeptName
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '-')
+        .slice(0, 12);
+
+    await onCreateDepartment(newDeptName.trim(), autoCode, setupInstType);
     setNewDeptName('');
     setNewDeptCode('');
-    setSubjMessage('Department created and saved to PostgreSQL.');
-  };
-
-  const parseUnitLine = (num: number, text: string): SyllabusUnit => {
-    const [titlePart, topicsPart] = text.split(':');
-    const topics = topicsPart
-      ? topicsPart
-          .split(',')
-          .map((t) => t.trim())
-          .filter(Boolean)
-      : [titlePart.trim()];
-    return {
-      unitNumber: num,
-      title: titlePart.trim() || `Unit ${num}`,
-      topics,
-    };
+    setSubjMessage(
+      setupInstType === 'SCHOOL'
+        ? 'School Class created and saved to PostgreSQL.'
+        : 'College Department created and saved to PostgreSQL.'
+    );
   };
 
   const handleCreateSubjectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newSubjName.trim() || !newSubjCode.trim()) return;
-    const syllabusUnits: SyllabusUnit[] = [
-      parseUnitLine(1, unit1Text),
-      parseUnitLine(2, unit2Text),
-      parseUnitLine(3, unit3Text),
-      parseUnitLine(4, unit4Text),
-      parseUnitLine(5, unit5Text),
-    ];
+    const targetDeptId =
+      matchingSetupDepts.find((d) => d.id === newSubjDeptId)?.id ||
+      matchingSetupDepts[0]?.id ||
+      departments[0]?.id ||
+      1;
+    const targetDept = departments.find((d) => d.id === targetDeptId);
+
     await onCreateSubject({
-      subjectName: newSubjName,
-      subjectCode: newSubjCode,
-      departmentId: newSubjDeptId || departments[0]?.id || 1,
-      semester: newSubjSemester,
-      syllabusUnits,
+      subjectName: newSubjName.trim(),
+      subjectCode: newSubjCode.trim(),
+      departmentId: targetDeptId,
+      institutionType: setupInstType,
+      semester:
+        setupInstType === 'SCHOOL'
+          ? targetDept?.departmentName || 'School Class'
+          : newSubjSemester,
     });
     setNewSubjName('');
     setNewSubjCode('');
-    setSubjMessage('Subject and 5-Unit Syllabus structure initialized in PostgreSQL.');
+    setSubjMessage(
+      setupInstType === 'SCHOOL'
+        ? 'School Subject added to Class in PostgreSQL (no unit details required).'
+        : 'College Subject added to Department in PostgreSQL (no unit details required).'
+    );
   };
 
   const handleSaveConfig = async (e: React.FormEvent) => {
@@ -260,10 +275,18 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
     setTimeout(() => setConfigSavedNotice(null), 4000);
   };
 
-  const filteredResources =
-    filterSubjectId === 'ALL'
-      ? resources
-      : resources.filter((r) => r.subjectId === Number(filterSubjectId));
+  const filteredResources = resources.filter((r) => {
+    if (filterSubjectId !== 'ALL' && r.subjectId !== Number(filterSubjectId)) {
+      return false;
+    }
+    if (institutionMode !== 'ALL') {
+      const subj = subjects.find((s) => s.id === r.subjectId);
+      const dept = departments.find((d) => d.id === subj?.departmentId);
+      const type = subj?.institutionType || dept?.institutionType || 'COLLEGE';
+      return type === institutionMode;
+    }
+    return true;
+  });
 
   const inspectedChunks = inspectedResource
     ? chunks.filter((c) => c.resourceId === inspectedResource.id)
@@ -275,10 +298,10 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
           <h1 className="text-xl font-bold text-slate-900">
-            Resource Addition & Institutional Setup Hub
+            Resource Addition & Setup Hub (Schools & Colleges)
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            Ingest academic documents (PDF, DOCX, PPTX, TXT), configure Departments & 5-Unit Syllabi, and manage Clerk / LangChain / Local Storage settings.
+            Upload subject documents directly (PDF, DOCX, PPTX, TXT) for both School Classes and College Departments.
           </p>
         </div>
 
@@ -293,7 +316,7 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
             }`}
           >
             <Upload className="w-3.5 h-3.5" />
-            Academic Documents Uploader ({resources.length})
+            Add Subject Documents ({resources.length})
           </button>
           <button
             onClick={() => setActiveSubTab('subjects')}
@@ -304,7 +327,7 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
             }`}
           >
             <FolderPlus className="w-3.5 h-3.5" />
-            Subjects, Departments & Syllabus ({subjects.length})
+            Classes, Departments & Subjects ({subjects.length})
           </button>
           <button
             onClick={() => setActiveSubTab('credentials')}
@@ -320,25 +343,62 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
         </div>
       </div>
 
-      {/* TAB 1: ACADEMIC DOCUMENTS UPLOADER & CHUNK KNOWLEDGE BASE */}
+      {/* TAB 1: SIMPLIFIED SUBJECT-BASED DOCUMENTS UPLOADER */}
       {activeSubTab === 'documents' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left 5 cols: Multi-format Resource Uploader Form */}
+          {/* Left 5 cols: Simple Subject Document Uploader */}
           <div className="lg:col-span-5 bg-white border border-slate-200 rounded-lg p-5">
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-100">
               <h2 className="text-base font-semibold text-slate-900">
-                Add Academic Resource (FR-04 to FR-07)
+                Add Document by Subject
               </h2>
               <span className="text-xs font-mono-num text-slate-500">
                 PDF · DOCX · PPTX · TXT
               </span>
             </div>
 
+            {/* Filter subject selector by School vs College */}
+            <div className="mb-4">
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Filter Subjects by Institution Level
+              </label>
+              <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-md">
+                {(
+                  [
+                    { id: 'ALL', label: 'All Subjects' },
+                    { id: 'SCHOOL', label: 'School (Classes)' },
+                    { id: 'COLLEGE', label: 'College (Depts)' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setInstitutionMode(tab.id);
+                      const firstMatch = subjects.find((s) => {
+                        if (tab.id === 'ALL') return true;
+                        const dept = departments.find((d) => d.id === s.departmentId);
+                        return (s.institutionType || dept?.institutionType || 'COLLEGE') === tab.id;
+                      });
+                      if (firstMatch) setSelectedSubjectId(firstMatch.id);
+                    }}
+                    className={`py-1.5 px-2 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                      institutionMode === tab.id
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {!canManageResources && (
               <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-900 flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                 <div>
-                  You are currently viewing as <strong>Faculty / Teacher</strong>. Per SRS Section 2.2.2, only <strong>Admin</strong> or <strong>Super Admin</strong> can upload resources. Use the role selector in the Credentials tab to switch roles.
+                  You are viewing as <strong>Faculty / Teacher</strong>. Only <strong>Admin</strong> or <strong>Super Admin</strong> can upload resources.
                 </div>
               </div>
             )}
@@ -360,116 +420,78 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
               </div>
             )}
 
-            <form onSubmit={handleUploadSubmit} className="space-y-3.5">
+            <form onSubmit={handleUploadSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Target Subject & Code *
+                  1. Select Subject *
                 </label>
                 <select
                   value={selectedSubjectId}
                   onChange={(e) => setSelectedSubjectId(Number(e.target.value))}
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
                 >
-                  {subjects.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.subjectCode} — {s.subjectName} ({s.semester})
-                    </option>
-                  ))}
+                  {visibleSubjects.map((s) => {
+                    const dept = departments.find((d) => d.id === s.departmentId);
+                    const isSchool =
+                      (s.institutionType || dept?.institutionType) === 'SCHOOL';
+                    return (
+                      <option key={s.id} value={s.id}>
+                        [{isSchool ? dept?.departmentName || 'School' : `${dept?.departmentCode || 'Dept'} · ${s.semester}`}] {s.subjectCode} — {s.subjectName}
+                      </option>
+                    );
+                  })}
                 </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Resource Type *
-                  </label>
-                  <select
-                    value={resourceType}
-                    onChange={(e) => setResourceType(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    <option value="Notes">Lecture Notes</option>
-                    <option value="Textbook">Reference Textbook</option>
-                    <option value="Question Bank">Question Bank</option>
-                    <option value="Syllabus">Official Syllabus</option>
-                    <option value="Previous Paper">Previous Exam Paper</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Syllabus Unit (I–V) *
-                  </label>
-                  <select
-                    value={unitNumber}
-                    onChange={(e) => setUnitNumber(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    <option value={1}>Unit I</option>
-                    <option value={2}>Unit II</option>
-                    <option value={3}>Unit III</option>
-                    <option value={4}>Unit IV</option>
-                    <option value={5}>Unit V</option>
-                  </select>
-                </div>
               </div>
 
               <div className="grid grid-cols-3 gap-3">
                 <div className="col-span-2">
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Resource Document Title *
+                    2. Document Title *
                   </label>
                   <input
                     type="text"
                     required
                     value={docTitle}
                     onChange={(e) => setDocTitle(e.target.value)}
-                    placeholder="e.g., Unit II AVL Trees & B-Trees Lecture Notes"
+                    placeholder="e.g., Complete Subject Notes or Textbook"
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
+
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Academic Year
+                    Category
                   </label>
-                  <input
-                    type="text"
-                    value={academicYear}
-                    onChange={(e) => setAcademicYear(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono-num border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
+                  <select
+                    value={resourceType}
+                    onChange={(e) => setResourceType(e.target.value)}
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="Notes">Notes</option>
+                    <option value="Textbook">Textbook</option>
+                    <option value="Question Bank">Question Bank</option>
+                    <option value="Syllabus">Syllabus</option>
+                    <option value="Previous Paper">Past Paper</option>
+                  </select>
                 </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Chapter / Topic Metadata Tags (comma-separated)
-                </label>
-                <input
-                  type="text"
-                  value={topicTags}
-                  onChange={(e) => setTopicTags(e.target.value)}
-                  placeholder="e.g., AVL Rotations, Binary Heaps, Tree Traversals"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
               </div>
 
               {/* File Picker */}
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Select File (PDF, DOCX, PPTX, TXT)
+                  3. Upload Document File (PDF, DOCX, PPTX, TXT)
                 </label>
-                <label className="flex flex-col items-center justify-center px-4 py-3 border border-dashed border-slate-300 rounded-md cursor-pointer hover:bg-slate-50 transition-colors">
+                <label className="flex flex-col items-center justify-center px-4 py-4 border border-dashed border-slate-300 rounded-md cursor-pointer hover:bg-slate-50 transition-colors">
                   <div className="flex items-center gap-2 text-xs font-medium text-blue-700">
                     <Upload className="w-4 h-4" />
                     <span>
                       {selectedFileName
                         ? `${selectedFileName} (${selectedFileType})`
-                        : 'Choose PDF, DOCX, PPTX, or TXT file'}
+                        : 'Click to choose PDF, DOCX, PPTX, or TXT file'}
                     </span>
                   </div>
-                  <span className="text-[11px] text-slate-500 mt-0.5">
-                    Stored in free local storage (/storage/uploads/) & indexed in PostgreSQL
+                  <span className="text-[11px] text-slate-500 mt-1">
+                    Automatically linked to the selected subject (no unit breakdown required)
                   </span>
                   <input
                     type="file"
@@ -480,27 +502,16 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                 </label>
               </div>
 
-              {/* Direct Content / Extraction Preview Box */}
+              {/* Direct Text Content Box */}
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-medium text-slate-700">
-                    Extracted / Pasted Academic Text for LangChain Chunking *
-                  </label>
-                  <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={ocrEnabled}
-                      onChange={(e) => setOcrEnabled(e.target.checked)}
-                      className="rounded border-slate-300"
-                    />
-                    <span>Enable OCR Mode</span>
-                  </label>
-                </div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Document Text Content (Auto-extracted from file or paste directly)
+                </label>
                 <textarea
                   rows={5}
                   value={extractedTextContent}
                   onChange={(e) => setExtractedTextContent(e.target.value)}
-                  placeholder="Paste syllabus notes, textbook paragraphs, or question bank text here (or select a file above to auto-populate)..."
+                  placeholder="Select a file above or paste subject study material, textbook chapters, or question bank text here..."
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600 font-mono-num"
                 />
               </div>
@@ -511,21 +522,21 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                 className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:bg-slate-300 rounded-md transition-colors whitespace-nowrap"
               >
                 {isUploading
-                  ? 'Extracting, Chunking & Indexing in PostgreSQL...'
-                  : 'Upload Resource & Index Knowledge Base Chunks'}
+                  ? 'Uploading & Indexing Document for Subject...'
+                  : 'Add Document to Subject'}
               </button>
             </form>
           </div>
 
-          {/* Right 7 cols: Indexed Academic Knowledge Base Table */}
+          {/* Right 7 cols: Subject Documents Knowledge Base Table */}
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg p-5">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-100">
               <div>
                 <h2 className="text-base font-semibold text-slate-900">
-                  Indexed Academic Knowledge Base ({filteredResources.length} Documents · {chunks.length} Chunks)
+                  Subject Documents Repository ({filteredResources.length} Documents)
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Click any document to inspect its extracted LangChain RAG chunks and source citations.
+                  Documents are organized directly by Subject across School Classes and College Departments.
                 </p>
               </div>
 
@@ -534,8 +545,8 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                 onChange={(e) => setFilterSubjectId(e.target.value)}
                 className="px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-md"
               >
-                <option value="ALL">All Subjects ({resources.length})</option>
-                {subjects.map((s) => (
+                <option value="ALL">All Visible Subjects ({filteredResources.length})</option>
+                {visibleSubjects.map((s) => (
                   <option key={s.id} value={String(s.id)}>
                     {s.subjectCode} — {s.subjectName}
                   </option>
@@ -546,9 +557,9 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
             {filteredResources.length === 0 ? (
               <div className="py-12 text-center">
                 <FileText className="w-8 h-8 text-slate-400 mx-auto mb-2" />
-                <p className="text-sm font-medium text-slate-800">No Academic Resources Found</p>
+                <p className="text-sm font-medium text-slate-800">No Documents Found for This Filter</p>
                 <p className="text-xs text-slate-500 mt-1">
-                  Use the uploader form on the left to ingest PDF, DOCX, PPTX, or TXT materials.
+                  Select a subject on the left and upload a PDF, DOCX, PPTX, or TXT document.
                 </p>
               </div>
             ) : (
@@ -556,8 +567,8 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                      <th className="py-2.5 pr-3">Document & Metadata</th>
-                      <th className="py-2.5 px-3">Subject & Unit</th>
+                      <th className="py-2.5 pr-3">Document Title & Format</th>
+                      <th className="py-2.5 px-3">Subject & Class / Dept</th>
                       <th className="py-2.5 px-3 text-right">Chunks</th>
                       <th className="py-2.5 px-3">Status</th>
                       <th className="py-2.5 pl-3 text-right">Actions</th>
@@ -566,6 +577,9 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {filteredResources.map((res) => {
                       const subj = subjects.find((s) => s.id === res.subjectId);
+                      const dept = departments.find((d) => d.id === subj?.departmentId);
+                      const isSchool =
+                        (subj?.institutionType || dept?.institutionType) === 'SCHOOL';
                       return (
                         <tr key={res.id} className="hover:bg-slate-50/80 transition-colors">
                           <td className="py-3 pr-3">
@@ -575,20 +589,22 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                               <span className="mx-1.5">·</span>
                               <span>{res.resourceType}</span>
                               <span className="mx-1.5">·</span>
-                              <span className="font-mono-num">{res.academicYear}</span>
-                              {res.topicTags && (
-                                <>
-                                  <span className="mx-1.5">·</span>
-                                  <span>{res.topicTags}</span>
-                                </>
-                              )}
+                              <span className="font-mono-num">{res.fileName}</span>
                             </div>
                           </td>
-                          <td className="py-3 px-3 whitespace-nowrap">
-                            <div className="font-mono-num font-medium text-slate-800">
-                              {subj?.subjectCode || `SUBJ-${res.subjectId}`}
+                          <td className="py-3 px-3">
+                            <div className="font-semibold text-slate-900">
+                              {subj?.subjectName || `Subject #${res.subjectId}`}
                             </div>
-                            <div className="text-slate-500">Unit {res.unitNumber}</div>
+                            <div className="text-slate-500 mt-0.5">
+                              <span className="font-mono-num">{subj?.subjectCode}</span>
+                              <span className="mx-1.5">·</span>
+                              <span>
+                                {isSchool
+                                  ? `School · ${dept?.departmentName || subj?.semester}`
+                                  : `College · ${dept?.departmentCode || ''} (${subj?.semester})`}
+                              </span>
+                            </div>
                           </td>
                           <td className="py-3 px-3 text-right font-mono-num font-semibold text-slate-800">
                             {res.chunkCount}
@@ -598,8 +614,6 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                               className={`font-medium ${
                                 res.processingStatus === 'INDEXED'
                                   ? 'text-emerald-700'
-                                  : res.processingStatus === 'FAILED'
-                                  ? 'text-red-700'
                                   : 'text-amber-700'
                               }`}
                             >
@@ -613,13 +627,13 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                                 className="px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded transition-colors inline-flex items-center gap-1"
                               >
                                 <Eye className="w-3.5 h-3.5" />
-                                Inspect Chunks
+                                View Text
                               </button>
                               {canManageResources && (
                                 <button
                                   onClick={() => onDeleteResource(res.id)}
                                   className="p-1 text-slate-400 hover:text-red-600 rounded transition-colors"
-                                  title="Delete Resource"
+                                  title="Delete Document"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -637,9 +651,58 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
         </div>
       )}
 
-      {/* TAB 2: SUBJECT, DEPARTMENT & SYLLABUS INITIALIZATION MANAGER */}
+      {/* TAB 2: SCHOOL CLASSES, COLLEGE DEPARTMENTS & SUBJECTS (NO UNITS REQUIRED) */}
       {activeSubTab === 'subjects' && (
         <div className="space-y-6">
+          {/* Top Switcher between School Mode and College Mode */}
+          <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Select Institution Type to Add Subjects
+              </h2>
+              <p className="text-xs text-slate-500">
+                Schools organize subjects by <strong>Class / Grade</strong> (no semesters or departments). Colleges organize subjects by <strong>Department & Semester</strong>.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 p-1 bg-slate-100 rounded-lg">
+              <button
+                type="button"
+                onClick={() => {
+                  setSetupInstType('SCHOOL');
+                  const firstSchoolClass = departments.find((d) => d.institutionType === 'SCHOOL');
+                  if (firstSchoolClass) setNewSubjDeptId(firstSchoolClass.id);
+                }}
+                className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-2 ${
+                  setupInstType === 'SCHOOL'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <School className="w-4 h-4" />
+                School Mode (Classes & Subjects)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSetupInstType('COLLEGE');
+                  const firstCollegeDept = departments.find(
+                    (d) => (d.institutionType || 'COLLEGE') === 'COLLEGE'
+                  );
+                  if (firstCollegeDept) setNewSubjDeptId(firstCollegeDept.id);
+                }}
+                className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors inline-flex items-center gap-2 ${
+                  setupInstType === 'COLLEGE'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <GraduationCap className="w-4 h-4" />
+                College Mode (Departments, Semesters & Subjects)
+              </button>
+            </div>
+          </div>
+
           {subjMessage && (
             <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-md text-xs text-emerald-900 flex items-center justify-between">
               <span>{subjMessage}</span>
@@ -650,36 +713,47 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
           )}
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Create Department & Subject Forms */}
+            {/* Left 5 cols: Create Class/Department & Create Subject (No unit inputs) */}
             <div className="lg:col-span-5 space-y-6">
+              {/* Step 1: Add School Class OR College Department */}
               <div className="bg-white border border-slate-200 rounded-lg p-5">
                 <h2 className="text-base font-semibold text-slate-900 pb-2 mb-3 border-b border-slate-100">
-                  01. Add Institutional Department
+                  {setupInstType === 'SCHOOL'
+                    ? '01. Add School Class / Standard'
+                    : '01. Add College Department'}
                 </h2>
                 <form onSubmit={handleCreateDeptSubmit} className="space-y-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Department Name *
+                      {setupInstType === 'SCHOOL' ? 'Class / Grade Name *' : 'Department Name *'}
                     </label>
                     <input
                       type="text"
                       required
                       value={newDeptName}
                       onChange={(e) => setNewDeptName(e.target.value)}
-                      placeholder="e.g., Electronics and Communication Engineering"
+                      placeholder={
+                        setupInstType === 'SCHOOL'
+                          ? 'e.g., Class 10, Class 12, Grade 8'
+                          : 'e.g., Computer Science and Engineering'
+                      }
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Department Code *
+                      {setupInstType === 'SCHOOL'
+                        ? 'Class Short Code (Optional)'
+                        : 'Department Code *'}
                     </label>
                     <input
                       type="text"
-                      required
+                      required={setupInstType === 'COLLEGE'}
                       value={newDeptCode}
                       onChange={(e) => setNewDeptCode(e.target.value)}
-                      placeholder="e.g., ECE"
+                      placeholder={
+                        setupInstType === 'SCHOOL' ? 'e.g., CLASS-10 or 12TH' : 'e.g., CSE, ECE, MECH'
+                      }
                       className="w-full px-3 py-2 text-sm font-mono-num border border-slate-300 rounded-md"
                     />
                   </div>
@@ -688,17 +762,55 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                     disabled={!canManageResources}
                     className="w-full py-2 px-4 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 rounded-md transition-colors"
                   >
-                    Create Department
+                    {setupInstType === 'SCHOOL' ? 'Add School Class' : 'Add College Department'}
                   </button>
                 </form>
               </div>
 
+              {/* Step 2: Add Subject (Without any unit fields) */}
               <div className="bg-white border border-slate-200 rounded-lg p-5">
                 <h2 className="text-base font-semibold text-slate-900 pb-2 mb-3 border-b border-slate-100">
-                  02. Initialize Subject & 5-Unit Syllabus Map
+                  {setupInstType === 'SCHOOL'
+                    ? '02. Add School Subject to Class'
+                    : '02. Add College Subject'}
                 </h2>
-                <form onSubmit={handleCreateSubjectSubmit} className="space-y-3">
-                  <div className="grid grid-cols-2 gap-3">
+                <form onSubmit={handleCreateSubjectSubmit} className="space-y-3.5">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      {setupInstType === 'SCHOOL' ? 'Select School Class *' : 'Select Department *'}
+                    </label>
+                    <select
+                      value={newSubjDeptId}
+                      onChange={(e) => setNewSubjDeptId(Number(e.target.value))}
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+                    >
+                      {matchingSetupDepts.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.departmentName} ({d.departmentCode})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Subject Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={newSubjName}
+                      onChange={(e) => setNewSubjName(e.target.value)}
+                      placeholder={
+                        setupInstType === 'SCHOOL'
+                          ? 'e.g., Mathematics, Science, Social Studies, English'
+                          : 'e.g., Operating Systems, Machine Learning'
+                      }
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+                    />
+                  </div>
+
+                  <div className={setupInstType === 'COLLEGE' ? 'grid grid-cols-2 gap-3' : ''}>
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">
                         Subject Code *
@@ -708,144 +820,103 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                         required
                         value={newSubjCode}
                         onChange={(e) => setNewSubjCode(e.target.value)}
-                        placeholder="e.g., CS3501"
+                        placeholder={setupInstType === 'SCHOOL' ? 'e.g., MATH-10' : 'e.g., CS3501'}
                         className="w-full px-3 py-2 text-sm font-mono-num border border-slate-300 rounded-md"
                       />
                     </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Semester
-                      </label>
-                      <input
-                        type="text"
-                        value={newSubjSemester}
-                        onChange={(e) => setNewSubjSemester(e.target.value)}
-                        placeholder="Semester V"
-                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Subject Title *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={newSubjName}
-                      onChange={(e) => setNewSubjName(e.target.value)}
-                      placeholder="e.g., Operating Systems"
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Department
-                    </label>
-                    <select
-                      value={newSubjDeptId}
-                      onChange={(e) => setNewSubjDeptId(Number(e.target.value))}
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
-                    >
-                      {departments.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.departmentCode} — {d.departmentName}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
 
-                  <div className="space-y-2 pt-1">
-                    <label className="block text-xs font-medium text-slate-700">
-                      Syllabus Units I–V (Format: Title: Topic 1, Topic 2)
-                    </label>
-                    <input
-                      type="text"
-                      value={unit1Text}
-                      onChange={(e) => setUnit1Text(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded"
-                    />
-                    <input
-                      type="text"
-                      value={unit2Text}
-                      onChange={(e) => setUnit2Text(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded"
-                    />
-                    <input
-                      type="text"
-                      value={unit3Text}
-                      onChange={(e) => setUnit3Text(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded"
-                    />
-                    <input
-                      type="text"
-                      value={unit4Text}
-                      onChange={(e) => setUnit4Text(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded"
-                    />
-                    <input
-                      type="text"
-                      value={unit5Text}
-                      onChange={(e) => setUnit5Text(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded"
-                    />
+                    {setupInstType === 'COLLEGE' && (
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Semester
+                        </label>
+                        <input
+                          type="text"
+                          value={newSubjSemester}
+                          onChange={(e) => setNewSubjSemester(e.target.value)}
+                          placeholder="e.g., Semester V"
+                          className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+                        />
+                      </div>
+                    )}
                   </div>
 
                   <button
                     type="submit"
-                    disabled={!canManageResources}
+                    disabled={!canManageResources || matchingSetupDepts.length === 0}
                     className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:bg-slate-300 rounded-md transition-colors"
                   >
-                    Initialize Subject & Syllabus Structure
+                    {setupInstType === 'SCHOOL' ? 'Add School Subject' : 'Add College Subject'}
                   </button>
                 </form>
               </div>
             </div>
 
-            {/* Right 7 cols: Configured Subjects & Unit Breakdown */}
-            <div className="lg:col-span-7 space-y-4">
-              {subjects.map((s) => {
-                const dept = departments.find((d) => d.id === s.departmentId);
-                const subjResourceCount = resources.filter((r) => r.subjectId === s.id).length;
-                return (
-                  <div key={s.id} className="bg-white border border-slate-200 rounded-lg p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
+            {/* Right 7 cols: All Configured School & College Subjects */}
+            <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg p-5">
+              <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-100">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Configured Subjects ({subjects.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Both School Classes and College Departments can upload documents directly to any subject below.
+                  </p>
+                </div>
+                <BookOpen className="w-4 h-4 text-slate-400" />
+              </div>
+
+              <div className="divide-y divide-slate-100">
+                {subjects.map((s) => {
+                  const dept = departments.find((d) => d.id === s.departmentId);
+                  const isSchool =
+                    (s.institutionType || dept?.institutionType) === 'SCHOOL';
+                  const subjDocs = resources.filter((r) => r.subjectId === s.id);
+
+                  return (
+                    <div
+                      key={s.id}
+                      className="py-3.5 flex flex-wrap items-center justify-between gap-3"
+                    >
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-mono-num text-sm font-bold text-blue-700">
+                          <span className="font-mono-num text-xs font-bold text-blue-700">
                             {s.subjectCode}
                           </span>
                           <span className="text-slate-300">·</span>
-                          <h3 className="text-base font-semibold text-slate-900">
+                          <span className="text-sm font-semibold text-slate-900">
                             {s.subjectName}
-                          </h3>
+                          </span>
                         </div>
                         <div className="text-xs text-slate-500 mt-0.5">
-                          <span>{dept?.departmentName || 'Department'}</span>
+                          <span>{isSchool ? 'School' : 'College'}</span>
                           <span className="mx-1.5">·</span>
-                          <span>{s.semester}</span>
+                          <span>
+                            {isSchool
+                              ? `Class: ${dept?.departmentName || s.semester}`
+                              : `Department: ${dept?.departmentName || 'General'} · ${s.semester}`}
+                          </span>
                           <span className="mx-1.5">·</span>
-                          <span className="font-mono-num">{subjResourceCount} Indexed Resources</span>
+                          <span className="font-mono-num font-medium text-slate-700">
+                            {subjDocs.length} Uploaded Document(s)
+                          </span>
                         </div>
                       </div>
-                      <BookOpen className="w-4 h-4 text-slate-400" />
-                    </div>
 
-                    <div className="space-y-2">
-                      {(s.syllabusUnits || []).map((u) => (
-                        <div key={u.unitNumber} className="text-xs py-1.5 border-b border-slate-50 last:border-none">
-                          <div className="font-semibold text-slate-800">
-                            Unit {u.unitNumber}: {u.title}
-                          </div>
-                          <div className="text-slate-500 mt-0.5">
-                            {Array.isArray(u.topics) ? u.topics.join(' · ') : ''}
-                          </div>
-                        </div>
-                      ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedSubjectId(s.id);
+                          setActiveSubTab('documents');
+                        }}
+                        className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors"
+                      >
+                        + Add Document
+                      </button>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
@@ -861,7 +932,7 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                 Institutional RBAC Role & Clerk Authentication (FR-01 to FR-03)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Per your revised plan, strictly 3 institutional staff roles are active (no student role).
+                Strictly 3 staff roles are active for Schools and Colleges (Super Admin, Admin, Faculty / Teacher).
               </p>
             </div>
 
@@ -880,12 +951,12 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                     {
                       role: 'ADMIN',
                       label: 'Admin',
-                      desc: 'Manage departments, subjects, templates & upload academic resources',
+                      desc: 'Manage classes, departments, subjects, templates & upload documents',
                     },
                     {
                       role: 'FACULTY',
                       label: 'Faculty / Teacher',
-                      desc: 'Generate, validate, edit & export question papers for assigned subjects',
+                      desc: 'Generate, validate, edit & export question papers for subjects',
                     },
                   ] as const
                 ).map((item) => (
@@ -929,9 +1000,6 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                   placeholder="pk_test_... (Optional: enter your Clerk Publishable Key)"
                   className="w-full px-3 py-2 text-xs font-mono-num border border-slate-300 rounded-md"
                 />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  When provided, Clerk session middleware syncs alongside Google OAuth and Cloud SQL staff records.
-                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -994,7 +1062,7 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                 SRS Technology Stack & Resource Storage Verification
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Configured according to SRS Section 3.3 and confirmed Phase 1 architectural decisions.
+                Configured for both School (Class-based) and College (Department & Semester-based) institutions.
               </p>
             </div>
 
@@ -1059,8 +1127,6 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                 <p className="text-xs text-slate-500 mt-0.5">
                   <span>{inspectedResource.fileName}</span>
                   <span className="mx-1.5">·</span>
-                  <span>Unit {inspectedResource.unitNumber}</span>
-                  <span className="mx-1.5">·</span>
                   <span className="font-mono-num">{inspectedChunks.length} Indexed RAG Chunks</span>
                 </p>
               </div>
@@ -1079,7 +1145,6 @@ export const ResourceSetupHub: React.FC<ResourceSetupHubProps> = ({
                     <span className="font-mono-num font-semibold text-blue-700">
                       Chunk #{chunk.chunkIndex + 1} · {chunk.sourceLocation}
                     </span>
-                    <span>Topics: {chunk.topicMetadata}</span>
                   </div>
                   <p className="text-xs text-slate-800 leading-relaxed">{chunk.content}</p>
                 </div>

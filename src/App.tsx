@@ -168,15 +168,19 @@ export default function App() {
     }
   };
 
-  const handleCreateDepartment = async (departmentName: string, departmentCode: string) => {
+  const handleCreateDepartment = async (
+    departmentName: string,
+    departmentCode: string,
+    institutionType: 'COLLEGE' | 'SCHOOL' = 'COLLEGE'
+  ) => {
     const res = await fetch('/api/departments', {
       method: 'POST',
       headers: buildAuthHeaders(),
-      body: JSON.stringify({ departmentName, departmentCode }),
+      body: JSON.stringify({ departmentName, departmentCode, institutionType }),
     });
     if (!res.ok) {
       const data = await res.json();
-      throw new Error(data.error || 'Failed to create department');
+      throw new Error(data.error || 'Failed to create department/class');
     }
     await loadBootstrapData();
   };
@@ -186,7 +190,7 @@ export default function App() {
     subjectCode: string;
     departmentId: number;
     semester: string;
-    syllabusUnits: SyllabusUnit[];
+    institutionType: 'COLLEGE' | 'SCHOOL';
   }) => {
     const res = await fetch('/api/subjects', {
       method: 'POST',

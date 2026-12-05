@@ -8,10 +8,13 @@ export interface StaffUser {
   role: InstitutionalRole;
 }
 
+export type InstitutionType = 'COLLEGE' | 'SCHOOL';
+
 export interface Department {
   id: number;
   departmentName: string;
   departmentCode: string;
+  institutionType?: InstitutionType;
 }
 
 export interface SyllabusUnit {
@@ -25,8 +28,9 @@ export interface Subject {
   subjectName: string;
   subjectCode: string;
   departmentId: number;
+  institutionType?: InstitutionType;
   semester: string;
-  syllabusUnits: SyllabusUnit[];
+  syllabusUnits?: SyllabusUnit[];
 }
 
 export interface AcademicResource {

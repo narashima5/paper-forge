@@ -58,7 +58,9 @@ let systemServiceConfig = {
   clerkConfigured: Boolean(process.env.VITE_CLERK_PUBLISHABLE_KEY),
   storageProvider: 'Local Free Disk Storage (/storage/uploads & /storage/exports)',
   storagePath: UPLOADS_DIR,
-  aiFramework: 'LangChain + Gemini (gemini-4-hydrogen)',
+  aiFramework: process.env.FREELLM_API_KEY
+    ? `LangChain + FreeLLMAPI (${process.env.FREELLM_API_URL || 'https://apifreellm.com/api/v1/chat'})`
+    : 'LangChain + FreeLLMAPI / Gemini Hybrid Router',
   backendEngine: 'Python FastAPI + Node Proxy Bridge',
   chunkSize: 700,
   chunkOverlap: 100,
@@ -114,57 +116,51 @@ app.post('/api/staff/role', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-// 3. Create Department (Admin / Super Admin)
+// 3. Create Department or School Class (Admin / Super Admin)
 app.post('/api/departments', requireAuth, async (req: AuthRequest, res) => {
   try {
     if (req.staffRole === 'FACULTY') {
-      return res.status(403).json({ error: 'Access denied: Only Super Admin or Admin can create departments.' });
+      return res.status(403).json({ error: 'Access denied: Only Super Admin or Admin can create departments or classes.' });
     }
-    const { departmentName, departmentCode } = req.body;
+    const { departmentName, departmentCode, institutionType } = req.body;
     if (!departmentName || !departmentCode) {
-      return res.status(400).json({ error: 'Department name and code are required.' });
+      return res.status(400).json({ error: 'Name and code are required.' });
     }
+    const resolvedType = institutionType === 'SCHOOL' ? 'SCHOOL' : 'COLLEGE';
     const [created] = await db
       .insert(departments)
       .values({
         departmentName: departmentName.trim(),
         departmentCode: departmentCode.trim().toUpperCase(),
+        institutionType: resolvedType,
       })
       .returning();
 
     await logAuditActivity(
       req.staffUid || 'admin',
       req.staffRole || 'ADMIN',
-      `Created Department ${created.departmentCode} - ${created.departmentName}`,
+      `Created ${resolvedType === 'SCHOOL' ? 'Class' : 'Department'} ${created.departmentCode} - ${created.departmentName}`,
       'DEPARTMENT'
     );
     res.json({ department: created });
   } catch (error: any) {
-    console.error('Error creating department:', error);
-    res.status(500).json({ error: 'Failed to create department (ensure department code is unique).' });
+    console.error('Error creating department/class:', error);
+    res.status(500).json({ error: 'Failed to create entry (ensure code is unique).' });
   }
 });
 
-// 4. Create Subject & Syllabus Units (Admin / Super Admin)
+// 4. Create Subject (Supports both School Class Subjects and College Department/Semester Subjects without requiring unit info)
 app.post('/api/subjects', requireAuth, async (req: AuthRequest, res) => {
   try {
     if (req.staffRole === 'FACULTY') {
       return res.status(403).json({ error: 'Access denied: Only Super Admin or Admin can add subjects.' });
     }
-    const { subjectName, subjectCode, departmentId, semester, syllabusUnits } = req.body;
+    const { subjectName, subjectCode, departmentId, semester, institutionType } = req.body;
     if (!subjectName || !subjectCode || !departmentId) {
-      return res.status(400).json({ error: 'Subject name, subject code, and department are required.' });
+      return res.status(400).json({ error: 'Subject name, subject code, and class/department are required.' });
     }
 
-    const parsedUnits = Array.isArray(syllabusUnits) && syllabusUnits.length > 0
-      ? syllabusUnits
-      : [
-          { unitNumber: 1, title: 'Unit I — Foundations & Core Concepts', topics: ['Core Definitions', 'Architecture'] },
-          { unitNumber: 2, title: 'Unit II — Structural Models & Analysis', topics: ['Modeling', 'Analytical Methods'] },
-          { unitNumber: 3, title: 'Unit III — Algorithms & Processing', topics: ['Algorithm Design', 'Optimization'] },
-          { unitNumber: 4, title: 'Unit IV — Implementation & Indexing', topics: ['Implementation', 'Performance'] },
-          { unitNumber: 5, title: 'Unit V — Advanced Applications & Case Studies', topics: ['Case Studies', 'Design Paradigms'] },
-        ];
+    const resolvedType = institutionType === 'SCHOOL' ? 'SCHOOL' : 'COLLEGE';
 
     const [created] = await db
       .insert(subjects)
@@ -172,15 +168,16 @@ app.post('/api/subjects', requireAuth, async (req: AuthRequest, res) => {
         subjectName: subjectName.trim(),
         subjectCode: subjectCode.trim().toUpperCase(),
         departmentId: Number(departmentId),
-        semester: semester || 'Semester III',
-        syllabusUnits: parsedUnits,
+        institutionType: resolvedType,
+        semester: semester ? semester.trim() : resolvedType === 'SCHOOL' ? 'Full Academic Year' : 'Semester I',
+        syllabusUnits: [],
       })
       .returning();
 
     await logAuditActivity(
       req.staffUid || 'admin',
       req.staffRole || 'ADMIN',
-      `Created Subject ${created.subjectCode} - ${created.subjectName}`,
+      `Created ${resolvedType === 'SCHOOL' ? 'School' : 'College'} Subject ${created.subjectCode} - ${created.subjectName}`,
       'SUBJECT'
     );
     res.json({ subject: created });
@@ -190,12 +187,12 @@ app.post('/api/subjects', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-// 5. Upload & Index Academic Resource (PDF, DOCX, PPTX, TXT) into Local Storage + PostgreSQL Chunks
+// 5. Upload & Index Academic Resource directly by Subject (PDF, DOCX, PPTX, TXT)
 app.post('/api/resources/upload', requireAuth, async (req: AuthRequest, res) => {
   try {
     if (req.staffRole === 'FACULTY') {
       return res.status(403).json({
-        error: 'Access denied: Per SRS Section 2.2.2, only Admin or Super Admin roles can upload academic resources.',
+        error: 'Access denied: Only Admin or Super Admin roles can upload academic resources.',
       });
     }
 
@@ -207,7 +204,6 @@ app.post('/api/resources/upload', requireAuth, async (req: AuthRequest, res) => 
       fileSize,
       resourceType,
       academicYear,
-      unitNumber,
       topicTags,
       ocrEnabled,
       extractedText,
@@ -215,7 +211,7 @@ app.post('/api/resources/upload', requireAuth, async (req: AuthRequest, res) => 
     } = req.body;
 
     if (!subjectId || !title || !fileName) {
-      return res.status(400).json({ error: 'Subject, resource title, and file name are required.' });
+      return res.status(400).json({ error: 'Subject, document title, and file are required.' });
     }
 
     // Write physical file to free local storage (/storage/uploads/)
@@ -229,16 +225,16 @@ app.post('/api/resources/upload', requireAuth, async (req: AuthRequest, res) => 
       fs.writeFileSync(storedFilePath, extractedText, 'utf-8');
     }
 
-    // Extract & normalize text content for LangChain chunking
+    // Extract & normalize text content for LangChain subject-level chunking
     const rawContent =
       extractedText && extractedText.trim().length > 20
         ? extractedText
-        : `Academic Resource: ${title} (${fileName}). Unit ${unitNumber || 1} Topics: ${topicTags || 'Core Syllabus Concepts'}.`;
+        : `Academic Resource: ${title} (${fileName}). Subject Topics: ${topicTags || 'General Subject Content'}.`;
 
     const chunks = chunkAcademicDocumentText(
       rawContent,
       fileName,
-      Number(unitNumber) || 1,
+      1,
       topicTags || title,
       systemServiceConfig.chunkSize,
       systemServiceConfig.chunkOverlap
@@ -255,7 +251,7 @@ app.post('/api/resources/upload', requireAuth, async (req: AuthRequest, res) => 
         fileSize: Number(fileSize) || Buffer.byteLength(rawContent, 'utf-8'),
         resourceType: resourceType || 'Notes',
         academicYear: academicYear || '2026-2027',
-        unitNumber: Number(unitNumber) || 1,
+        unitNumber: 1,
         topicTags: topicTags || '',
         ocrEnabled: Boolean(ocrEnabled),
         processingStatus: chunks.length > 0 ? 'INDEXED' : 'FAILED',

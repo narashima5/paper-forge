@@ -242,6 +242,24 @@ export const ConversationalPaperWorkspace: React.FC<ConversationalPaperWorkspace
   };
 
   /**
+   * Splits internal-choice question text (e.g., "(a) ... [OR] (b) ...", "... OR ...", "(a) ...\nOR\n(b) ...")
+   * into [choiceA, choiceB] so the 1st question, "OR", and 2nd question render on separate lines.
+   */
+  const splitInternalChoiceQuestion = (text: string): string[] => {
+    const regex = /\s*(?:\[OR\]|\(OR\)|\n\s*OR\s*\n|\s+OR\s+(?=\(?[bB2]\)))/i;
+    if (regex.test(text)) {
+      const parts = text
+        .split(regex)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (parts.length >= 2) {
+        return parts;
+      }
+    }
+    return [text];
+  };
+
+  /**
    * Formatted Institutional PDF Export (SRS Section 2.2.11, FR-24)
    * Student copy hides internal source citations and marking hints; Faculty copy includes them.
    */
@@ -300,16 +318,44 @@ export const ConversationalPaperWorkspace: React.FC<ConversationalPaperWorkspace
       y += 16;
 
       for (const q of secQuestions) {
-        doc.setFont('times', 'normal');
-        doc.setFontSize(10);
-        const qLine = `Q${q.questionNumber}. ${q.questionText}`;
-        const splitLines = doc.splitTextToSize(qLine, pageWidth - margin * 2 - 55);
-        checkPageBreak(splitLines.length * 13 + 24);
+        const choiceParts = splitInternalChoiceQuestion(q.questionText);
 
-        doc.text(splitLines, margin, y);
-        doc.setFont('times', 'bold');
-        doc.text(`[${q.marks} Marks]`, pageWidth - margin, y, { align: 'right' });
-        y += splitLines.length * 13;
+        if (choiceParts.length >= 2) {
+          doc.setFont('times', 'normal');
+          doc.setFontSize(10);
+          const firstLine = `Q${q.questionNumber}. ${choiceParts[0]}`;
+          const firstSplit = doc.splitTextToSize(firstLine, pageWidth - margin * 2 - 55);
+          const secondLine = `     ${choiceParts.slice(1).join(' ')}`;
+          const secondSplit = doc.splitTextToSize(secondLine, pageWidth - margin * 2 - 55);
+
+          checkPageBreak((firstSplit.length + secondSplit.length + 2) * 13 + 24);
+
+          doc.text(firstSplit, margin, y);
+          doc.setFont('times', 'bold');
+          doc.text(`[${q.marks} Marks]`, pageWidth - margin, y, { align: 'right' });
+          y += firstSplit.length * 13 + 2;
+
+          doc.setFont('times', 'bold');
+          doc.setFontSize(9.5);
+          doc.text('OR', pageWidth / 2, y, { align: 'center' });
+          y += 14;
+
+          doc.setFont('times', 'normal');
+          doc.setFontSize(10);
+          doc.text(secondSplit, margin, y);
+          y += secondSplit.length * 13;
+        } else {
+          doc.setFont('times', 'normal');
+          doc.setFontSize(10);
+          const qLine = `Q${q.questionNumber}. ${q.questionText}`;
+          const splitLines = doc.splitTextToSize(qLine, pageWidth - margin * 2 - 55);
+          checkPageBreak(splitLines.length * 13 + 24);
+
+          doc.text(splitLines, margin, y);
+          doc.setFont('times', 'bold');
+          doc.text(`[${q.marks} Marks]`, pageWidth - margin, y, { align: 'right' });
+          y += splitLines.length * 13;
+        }
 
         if (Array.isArray(q.options) && q.options.length > 0) {
           doc.setFont('times', 'normal');
@@ -501,18 +547,18 @@ export const ConversationalPaperWorkspace: React.FC<ConversationalPaperWorkspace
               type="button"
               onClick={() =>
                 handleQuickPrompt(
-                  `Generate a ${currentSubject?.subjectName} question paper using the selected template covering Units I to V with medium difficulty.`
+                  `Generate a ${currentSubject?.subjectName} question paper using the selected template with medium difficulty from the uploaded subject documents.`
                 )
               }
               className="px-2.5 py-1 text-[11px] bg-white border border-slate-200 hover:border-blue-400 text-slate-700 rounded transition-colors"
             >
-              Standard 100-Mark Exam (Units I–V)
+              Standard Subject Exam Paper
             </button>
             <button
               type="button"
               onClick={() =>
                 handleQuickPrompt(
-                  `Generate a ${currentSubject?.subjectName} paper for 100 marks with 10 two-mark, 5 five-mark, and 5 ten-mark questions covering Units 1, 2, and 3.`
+                  `Generate a ${currentSubject?.subjectName} paper for 100 marks with 10 two-mark, 5 five-mark, and 5 ten-mark questions.`
                 )
               }
               className="px-2.5 py-1 text-[11px] bg-white border border-slate-200 hover:border-amber-400 text-slate-700 rounded transition-colors"
@@ -777,9 +823,32 @@ export const ConversationalPaperWorkspace: React.FC<ConversationalPaperWorkspace
                               ) : (
                                 <>
                                   <div className="flex items-start justify-between gap-4">
-                                    <div className="text-sm text-slate-900 font-serif-exam leading-relaxed">
-                                      <span className="font-bold mr-2">Q{q.questionNumber}.</span>
-                                      <span>{q.questionText}</span>
+                                    <div className="flex-1 text-sm text-slate-900 font-serif-exam leading-relaxed">
+                                      {(() => {
+                                        const choiceParts = splitInternalChoiceQuestion(q.questionText);
+                                        if (choiceParts.length >= 2) {
+                                          return (
+                                            <div className="space-y-1.5">
+                                              <div>
+                                                <span className="font-bold mr-2">Q{q.questionNumber}.</span>
+                                                <span>{choiceParts[0]}</span>
+                                              </div>
+                                              <div className="text-center font-bold text-xs tracking-wider text-slate-700 py-0.5">
+                                                OR
+                                              </div>
+                                              <div className="pl-7">
+                                                <span>{choiceParts.slice(1).join(' ')}</span>
+                                              </div>
+                                            </div>
+                                          );
+                                        }
+                                        return (
+                                          <div>
+                                            <span className="font-bold mr-2">Q{q.questionNumber}.</span>
+                                            <span>{q.questionText}</span>
+                                          </div>
+                                        );
+                                      })()}
                                     </div>
                                     <span className="font-mono-num text-xs font-bold text-slate-900 whitespace-nowrap shrink-0">
                                       [{q.marks} Marks]
